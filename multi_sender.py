@@ -246,7 +246,6 @@ class DirectTopmostSenderApp:
             command=self.add_group,
         ).pack(side="right")
 
-        # 内嵌编辑面板（默认隐藏，避免 Toplevel 空白卡死）
         self.editor_panel = tk.Frame(
             self.root, bg="#f8fafc", bd=1, relief="solid", padx=8, pady=8
         )
@@ -331,7 +330,6 @@ class DirectTopmostSenderApp:
             side="right", padx=6
         )
 
-        # 列表区域
         wrap = tk.Frame(self.root)
         wrap.pack(fill="both", expand=True, padx=6, pady=4)
         self.canvas = tk.Canvas(wrap, highlightthickness=0, bg="#ffffff")
