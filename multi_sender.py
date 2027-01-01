@@ -6,7 +6,7 @@ import sys
 import threading
 import time
 import tkinter as tk
-from tkinter import filedialog, messagebox, scrolledtext, ttk
+from tkinter import filedialog, messagebox, scrolledtext
 import uuid
 
 import pyautogui
@@ -18,6 +18,10 @@ import win32gui
 
 pyautogui.PAUSE = 0.05
 MAX_DESC_LEN = 1000
+HWND_TOPMOST = -1
+SWP_NOMOVE = 0x0002
+SWP_NOSIZE = 0x0001
+SWP_NOACTIVATE = 0x0010
 
 
 def get_app_dir() -> str:
@@ -41,86 +45,80 @@ def copy_image_to_clipboard(image_path: str) -> None:
         win32clipboard.CloseClipboard()
 
 
-class AddMaterialDialog(tk.Toplevel):
-    """仿素材库弹窗：素材名称 + 图片 + 描述"""
+def force_topmost(hwnd: int) -> None:
+    try:
+        if hwnd and win32gui.IsWindow(hwnd):
+            win32gui.SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            )
+    except Exception:
+        pass
+
+
+class CompactMaterialDialog(tk.Toplevel):
+    """紧凑版添加/编辑素材弹窗"""
 
     def __init__(self, parent, on_save, initial=None):
         super().__init__(parent)
         self.title("编辑素材" if initial else "添加素材")
-        self.geometry("500x560")
+        self.geometry("390x410")
         self.resizable(False, False)
         self.transient(parent)
         self.grab_set()
+        self.after(50, lambda: force_topmost(self.winfo_id()))
 
         self.on_save = on_save
         self.initial = initial or {}
         self.image_path = self.initial.get("image", "")
         self.preview_img = None
 
-        pad = {"padx": 20, "pady": (12, 4)}
-
-        # 素材名称
-        row_name = tk.Frame(self)
-        row_name.pack(fill="x", **pad)
-        tk.Label(row_name, text="* 素材名称", fg="#d93025", width=10, anchor="e").pack(side="left", padx=(0, 10))
+        # 名称
+        r1 = tk.Frame(self, padx=10, pady=(10, 4))
+        r1.pack(fill="x")
+        tk.Label(r1, text="*名称", fg="#d93025", width=6, anchor="w").pack(side="left")
         self.name_var = tk.StringVar(value=self.initial.get("name", ""))
-        tk.Entry(row_name, textvariable=self.name_var, font=("Microsoft YaHei", 10)).pack(side="left", fill="x", expand=True)
+        tk.Entry(r1, textvariable=self.name_var, font=("Microsoft YaHei", 9)).pack(side="left", fill="x", expand=True)
 
-        # 图片上传
-        row_img = tk.Frame(self)
-        row_img.pack(fill="x", **pad)
-        tk.Label(row_img, text="* 图片", fg="#d93025", width=10, anchor="ne").pack(side="left", padx=(0, 10), pady=4)
+        # 图片（紧凑一行+小预览）
+        r2 = tk.Frame(self, padx=10, pady=4)
+        r2.pack(fill="x")
+        tk.Label(r2, text="*图片", fg="#d93025", width=6, anchor="w").pack(side="left")
+        tk.Button(r2, text="选图", width=6, command=self.pick_image).pack(side="left")
+        tk.Button(r2, text="清图", width=5, command=self.clear_image).pack(side="left", padx=4)
+        self.img_lbl = tk.Label(r2, text="jpg/png/gif", fg="#777", font=("Microsoft YaHei", 8), anchor="w")
+        self.img_lbl.pack(side="left", padx=6, fill="x", expand=True)
 
-        img_right = tk.Frame(row_img)
-        img_right.pack(side="left", fill="x", expand=True)
-
-        self.drop_box = tk.Label(
-            img_right,
-            text="+",
-            font=("Microsoft YaHei", 26),
-            fg="#888",
-            bg="#fafafa",
-            width=8,
-            height=3,
-            relief="groove",
-            cursor="hand2",
-        )
-        self.drop_box.pack(anchor="w")
-        self.drop_box.bind("<Button-1>", lambda _e: self.pick_image())
-
-        btn_row = tk.Frame(img_right)
-        btn_row.pack(fill="x", pady=(6, 0))
-        tk.Button(btn_row, text="选择图片", command=self.pick_image).pack(side="left")
-        tk.Button(btn_row, text="清除", command=self.clear_image).pack(side="left", padx=6)
-        tk.Label(btn_row, text="只能上传 jpg、jpeg、png、gif 格式的图片", fg="#777", font=("Microsoft YaHei", 8)).pack(
-            side="left", padx=6
-        )
+        self.preview_lbl = tk.Label(self, text="无预览", bg="#f4f5f7", height=5, relief="groove")
+        self.preview_lbl.pack(fill="x", padx=10, pady=(0, 4))
         self.refresh_preview()
 
         # 描述
-        row_desc = tk.Frame(self)
-        row_desc.pack(fill="both", expand=True, **pad)
-        tk.Label(row_desc, text="描述", width=10, anchor="ne").pack(side="left", padx=(0, 10), pady=4)
+        r3 = tk.Frame(self, padx=10, pady=2)
+        r3.pack(fill="both", expand=True)
+        head = tk.Frame(r3)
+        head.pack(fill="x")
+        tk.Label(head, text="描述", anchor="w").pack(side="left")
+        self.counter_lbl = tk.Label(head, text="0/1000", fg="#888", font=("Microsoft YaHei", 8))
+        self.counter_lbl.pack(side="right")
 
-        desc_wrap = tk.Frame(row_desc)
-        desc_wrap.pack(side="left", fill="both", expand=True)
-        self.desc_box = scrolledtext.ScrolledText(desc_wrap, height=8, wrap=tk.WORD, font=("Microsoft YaHei", 10))
+        self.desc_box = scrolledtext.ScrolledText(r3, height=6, wrap=tk.WORD, font=("Microsoft YaHei", 9))
         self.desc_box.pack(fill="both", expand=True)
         if self.initial.get("text"):
             self.desc_box.insert("1.0", self.initial["text"])
         self.desc_box.bind("<KeyRelease>", self._update_counter)
-
-        self.counter_lbl = tk.Label(desc_wrap, text="0/1000", fg="#888", font=("Microsoft YaHei", 8), anchor="e")
-        self.counter_lbl.pack(fill="x")
         self._update_counter()
 
-        # 底部按钮
-        foot = tk.Frame(self)
-        foot.pack(fill="x", padx=20, pady=(6, 18))
-        tk.Button(foot, text="添加" if not initial else "保存", bg="#1a73e8", fg="white", width=10, command=self.save).pack(
-            side="left"
-        )
-        tk.Button(foot, text="取消", width=10, command=self.destroy).pack(side="left", padx=10)
+        # 按钮
+        foot = tk.Frame(self, padx=10, pady=8)
+        foot.pack(fill="x")
+        tk.Button(foot, text="保存", bg="#1a73e8", fg="white", width=9, command=self.save).pack(side="right")
+        tk.Button(foot, text="取消", width=8, command=self.destroy).pack(side="right", padx=6)
 
     def _update_counter(self, _e=None):
         txt = self.desc_box.get("1.0", tk.END).rstrip("\r\n")
@@ -147,14 +145,16 @@ class AddMaterialDialog(tk.Toplevel):
         if self.image_path and os.path.exists(self.image_path):
             try:
                 im = Image.open(self.image_path)
-                im.thumbnail((140, 110))
+                im.thumbnail((160, 82))
                 self.preview_img = ImageTk.PhotoImage(im)
-                self.drop_box.config(image=self.preview_img, text="", width=140, height=110)
+                self.preview_lbl.config(image=self.preview_img, text="", height=0)
+                self.img_lbl.config(text=os.path.basename(self.image_path), fg="#1a73e8")
                 return
             except Exception:
                 pass
         self.preview_img = None
-        self.drop_box.config(image="", text="+", width=8, height=3)
+        self.preview_lbl.config(image="", text="无预览", height=5)
+        self.img_lbl.config(text="jpg/png/gif", fg="#777")
 
     def save(self):
         name = self.name_var.get().strip()
@@ -163,23 +163,25 @@ class AddMaterialDialog(tk.Toplevel):
             messagebox.showwarning("提示", "请填写素材名称。", parent=self)
             return
         if not self.image_path and not text:
-            messagebox.showwarning("提示", "请至少上传图片或填写描述。", parent=self)
+            messagebox.showwarning("提示", "请至少选图或填描述。", parent=self)
             return
-        item = {
-            "id": self.initial.get("id") or uuid.uuid4().hex[:8],
-            "name": name,
-            "image": self.image_path,
-            "text": text,
-        }
-        self.on_save(item)
+        self.on_save(
+            {
+                "id": self.initial.get("id") or uuid.uuid4().hex[:8],
+                "name": name,
+                "image": self.image_path,
+                "text": text,
+            }
+        )
         self.destroy()
 
 
-class MaterialSenderApp:
+class DirectTopmostSenderApp:
     def __init__(self, root: tk.Tk):
         self.root = root
-        self.root.title("图文素材发送器")
-        self.root.geometry("920x640")
+        self.root.title("快捷素材")
+        self.root.geometry("340x680")
+        self.root.attributes("-topmost", True)
 
         self.base_dir = get_app_dir()
         self.media_dir = os.path.join(self.base_dir, "materials_media")
@@ -189,11 +191,11 @@ class MaterialSenderApp:
         self.items = self.load_items()
         self.thumb_refs = []
         self.sending_lock = threading.Lock()
-        self.aiming = False
-        self.pending_item = None
+        self.last_target_hwnd = None
 
         self._build_ui()
-        self.render_grid()
+        self.render_list()
+        self._start_watchers()
 
     def load_items(self):
         if os.path.exists(self.data_file):
@@ -211,35 +213,33 @@ class MaterialSenderApp:
             json.dump(self.items, f, ensure_ascii=False, indent=2)
 
     def _build_ui(self):
-        top = tk.Frame(self.root, padx=14, pady=10, bg="#f5f7fa")
+        top = tk.Frame(self.root, padx=6, pady=6, bg="#f4f6f9")
         top.pack(fill="x")
 
-        tk.Button(top, text="+ 添加素材", bg="#1a73e8", fg="white", padx=12, command=self.open_add).pack(side="left")
+        tk.Button(top, text="+新增", bg="#1a73e8", fg="white", command=self.open_add).pack(side="left")
 
         self.search_var = tk.StringVar()
-        self.search_var.trace_add("write", lambda *_: self.render_grid())
-        tk.Label(top, text="搜索：", bg="#f5f7fa").pack(side="left", padx=(18, 4))
-        tk.Entry(top, textvariable=self.search_var, width=24).pack(side="left")
+        self.search_var.trace_add("write", lambda *_: self.render_list())
+        tk.Entry(top, textvariable=self.search_var, width=12).pack(side="left", padx=6)
 
         self.auto_enter = tk.BooleanVar(value=True)
-        tk.Checkbutton(top, text="发送后自动回车", variable=self.auto_enter, bg="#f5f7fa").pack(side="right")
+        tk.Checkbutton(top, text="回车", variable=self.auto_enter, bg="#f4f6f9").pack(side="right")
 
-        self.topmost_var = tk.BooleanVar(value=False)
-        tk.Checkbutton(top, text="窗口置顶", variable=self.topmost_var, bg="#f5f7fa", command=self._toggle_top).pack(
-            side="right", padx=10
+        self.topmost_var = tk.BooleanVar(value=True)
+        tk.Checkbutton(top, text="置顶", variable=self.topmost_var, bg="#f4f6f9", command=self._apply_topmost).pack(
+            side="right"
         )
 
-        # 素材网格区域
         wrap = tk.Frame(self.root)
-        wrap.pack(fill="both", expand=True, padx=12, pady=8)
+        wrap.pack(fill="both", expand=True, padx=6, pady=4)
 
         self.canvas = tk.Canvas(wrap, highlightthickness=0, bg="#ffffff")
-        sb = ttk.Scrollbar(wrap, orient="vertical", command=self.canvas.yview)
-        self.grid_frame = tk.Frame(self.canvas, bg="#ffffff")
+        sb = tk.Scrollbar(wrap, orient="vertical", command=self.canvas.yview)
+        self.list_frame = tk.Frame(self.canvas, bg="#ffffff")
 
-        self.grid_frame.bind("<Configure>", lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
-        self.canvas_win = self.canvas.create_window((0, 0), window=self.grid_frame, anchor="nw")
-        self.canvas.bind("<Configure>", self._on_canvas_resize)
+        self.list_frame.bind("<Configure>", lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
+        self.canvas_win = self.canvas.create_window((0, 0), window=self.list_frame, anchor="nw")
+        self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfig(self.canvas_win, width=e.width))
         self.canvas.configure(yscrollcommand=sb.set)
 
         self.canvas.pack(side="left", fill="both", expand=True)
@@ -248,21 +248,39 @@ class MaterialSenderApp:
 
         self.status_lbl = tk.Label(
             self.root,
-            text="就绪：点击素材上的「对准发送」，然后在目标聊天窗口内点一下鼠标即可发送。",
+            text="永久置顶已开：点「发送」直接切回网页并发送",
             anchor="w",
-            padx=12,
-            pady=6,
+            padx=8,
+            pady=4,
             bg="#eef2f6",
             fg="#222",
+            font=("Microsoft YaHei", 8),
         )
         self.status_lbl.pack(fill="x")
 
-    def _toggle_top(self):
-        self.root.attributes("-topmost", self.topmost_var.get())
+    def _apply_topmost(self):
+        enabled = bool(self.topmost_var.get())
+        self.root.attributes("-topmost", enabled)
+        if enabled:
+            force_topmost(self.root.winfo_id())
 
-    def _on_canvas_resize(self, e):
-        self.canvas.itemconfig(self.canvas_win, width=e.width)
-        self.render_grid()
+    def _start_watchers(self):
+        def track_foreground():
+            my_hwnd = self.root.winfo_id()
+            while True:
+                try:
+                    fg = win32gui.GetForegroundWindow()
+                    if fg and fg != my_hwnd and win32gui.IsWindowVisible(fg):
+                        title = win32gui.GetWindowText(fg)
+                        if title and title != self.root.title():
+                            self.last_target_hwnd = fg
+                    if self.topmost_var.get():
+                        self.root.after(0, lambda h=my_hwnd: force_topmost(h))
+                except Exception:
+                    pass
+                time.sleep(0.8)
+
+        threading.Thread(target=track_foreground, daemon=True).start()
 
     def _copy_media(self, src: str, item_id: str) -> str:
         if not src or not os.path.exists(src):
@@ -278,16 +296,16 @@ class MaterialSenderApp:
         return dst
 
     def open_add(self):
-        AddMaterialDialog(self.root, self._on_add)
+        CompactMaterialDialog(self.root, self._on_add)
 
     def _on_add(self, item):
         item["image"] = self._copy_media(item["image"], item["id"])
         self.items.insert(0, item)
         self.save_items()
-        self.render_grid()
+        self.render_list()
 
     def open_edit(self, item):
-        AddMaterialDialog(self.root, self._on_edit, initial=item)
+        CompactMaterialDialog(self.root, self._on_edit, initial=item)
 
     def _on_edit(self, updated):
         updated["image"] = self._copy_media(updated["image"], updated["id"])
@@ -296,17 +314,17 @@ class MaterialSenderApp:
                 self.items[i] = updated
                 break
         self.save_items()
-        self.render_grid()
+        self.render_list()
 
     def delete_item(self, item_id):
-        if not messagebox.askyesno("确认", "确定删除这个素材吗？"):
+        if not messagebox.askyesno("确认", "删除这个素材？", parent=self.root):
             return
         self.items = [it for it in self.items if it["id"] != item_id]
         self.save_items()
-        self.render_grid()
+        self.render_list()
 
-    def render_grid(self):
-        for w in self.grid_frame.winfo_children():
+    def render_list(self):
+        for w in self.list_frame.winfo_children():
             w.destroy()
         self.thumb_refs.clear()
 
@@ -316,126 +334,4 @@ class MaterialSenderApp:
         ]
 
         if not filtered:
-            tk.Label(self.grid_frame, text="暂无素材，点击左上角「+ 添加素材」。", fg="#777", bg="#ffffff", pady=40).pack()
-            return
-
-        width = max(self.canvas.winfo_width(), 600)
-        cols = max(2, width // 230)
-
-        for idx, it in enumerate(filtered):
-            r, c = divmod(idx, cols)
-            card = tk.Frame(self.grid_frame, bd=1, relief="solid", bg="#ffffff", padx=8, pady=8)
-            card.grid(row=r, column=c, padx=8, pady=8, sticky="nsew")
-            self.grid_frame.grid_columnconfigure(c, weight=1)
-
-            img_path = it.get("image") or ""
-            if img_path and os.path.exists(img_path):
-                try:
-                    im = Image.open(img_path)
-                    im.thumbnail((190, 125))
-                    photo = ImageTk.PhotoImage(im)
-                    self.thumb_refs.append(photo)
-                    tk.Label(card, image=photo, bg="#ffffff").pack()
-                except Exception:
-                    tk.Label(card, text="[图片缺失]", fg="#c00", bg="#ffffff", height=5).pack()
-            else:
-                tk.Label(card, text="[无图片]", fg="#888", bg="#f5f5f5", height=5).pack(fill="x")
-
-            tk.Label(card, text=it.get("name", ""), font=("Microsoft YaHei", 10, "bold"), bg="#ffffff", anchor="w").pack(
-                fill="x", pady=(6, 2)
-            )
-            desc = (it.get("text") or "").replace("\n", " ")
-            if len(desc) > 42:
-                desc = desc[:42] + "..."
-            tk.Label(card, text=desc or "（无描述）", fg="#555", font=("Microsoft YaHei", 8), bg="#ffffff", anchor="w").pack(
-                fill="x"
-            )
-
-            btns = tk.Frame(card, bg="#ffffff")
-            btns.pack(fill="x", pady=(8, 0))
-            tk.Button(
-                btns,
-                text="对准发送",
-                bg="#1a73e8",
-                fg="white",
-                command=lambda item=it: self.start_aim_send(item),
-            ).pack(side="left")
-            tk.Button(btns, text="改", width=3, command=lambda item=it: self.open_edit(item)).pack(side="right")
-            tk.Button(btns, text="删", width=3, command=lambda iid=it["id"]: self.delete_item(iid)).pack(
-                side="right", padx=(0, 4)
-            )
-
-    def start_aim_send(self, item):
-        """点击后进入瞄准模式：在目标聊天窗口点一下鼠标即触发发送"""
-        if not self.sending_lock.acquire(blocking=False):
-            return
-        self.pending_item = item
-        self.aiming = True
-        self.status_lbl.config(text=f"瞄准中：【{item.get('name')}】——请直接点击目标聊天窗口输入框（按 Esc 取消）")
-        self.root.bind_all("<Escape>", self._cancel_aim)
-        threading.Thread(target=self._wait_click_worker, daemon=True).start()
-
-    def _cancel_aim(self, _e=None):
-        self.aiming = False
-        self.pending_item = None
-        self.root.unbind_all("<Escape>")
-        self.status_lbl.config(text="已取消对准发送。")
-        if self.sending_lock.locked():
-            self.sending_lock.release()
-
-    def _wait_click_worker(self):
-        try:
-            import ctypes
-
-            user32 = ctypes.windll.user32
-            # 等待鼠标左键按下并释放（跳过刚点按钮时的残留状态）
-            time.sleep(0.25)
-            while self.aiming:
-                if user32.GetAsyncKeyState(0x01) & 0x8000:
-                    hwnd = win32gui.GetForegroundWindow()
-                    # 忽略点在自己程序窗口上的点击
-                    if hwnd != self.root.winfo_id() and win32gui.GetWindowText(hwnd) != self.root.title():
-                        time.sleep(0.15)
-                        self._send_to_current_focus(self.pending_item)
-                        return
-                time.sleep(0.03)
-        except Exception as e:
-            self.root.after(0, lambda msg=str(e): self.status_lbl.config(text=f"发送失败：{msg}"))
-        finally:
-            self.aiming = False
-            self.pending_item = None
-            self.root.after(0, lambda: self.root.unbind_all("<Escape>"))
-            if self.sending_lock.locked():
-                self.sending_lock.release()
-
-    def _send_to_current_focus(self, item):
-        if not item:
-            return
-        img_path = item.get("image") or ""
-        text = item.get("text") or ""
-
-        if img_path and os.path.exists(img_path):
-            self.root.after(0, lambda: self.status_lbl.config(text="正在贴图..."))
-            copy_image_to_clipboard(img_path)
-            time.sleep(0.1)
-            pyautogui.hotkey("ctrl", "v")
-            time.sleep(0.45)
-
-        if text:
-            self.root.after(0, lambda: self.status_lbl.config(text="正在贴字..."))
-            pyperclip.copy(text)
-            time.sleep(0.1)
-            pyautogui.hotkey("ctrl", "v")
-            time.sleep(0.2)
-
-        if self.auto_enter.get():
-            pyautogui.press("enter")
-            self.root.after(0, lambda n=item.get("name", ""): self.status_lbl.config(text=f"已发送：{n}"))
-        else:
-            self.root.after(0, lambda n=item.get("name", ""): self.status_lbl.config(text=f"已粘贴（未回车）：{n}"))
-
-
-if __name__ == "__main__":
-    root = tk.Tk()
-    MaterialSenderApp(root)
-    root.mainloop()
+            tk.Label(self.list_frame, text="暂无素材，点左上
