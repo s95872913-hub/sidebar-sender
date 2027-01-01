@@ -333,5 +333,6 @@ class DirectTopmostSenderApp:
             it for it in self.items if not kw or kw in it.get("name", "").lower() or kw in it.get("text", "").lower()
         ]
 
-        if not filtered:
-            tk.Label(self.list_frame, text="暂无素材，点左上
+       if not filtered:
+            tk.Label(self.list_frame, text="暂无素材，点左上角「+新增」", fg="#777", bg="#ffffff", pady=30).pack()
+            return
