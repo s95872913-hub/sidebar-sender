@@ -66,12 +66,12 @@ class CompactMaterialDialog(tk.Toplevel):
 
     def __init__(self, parent, on_save, initial=None):
         super().__init__(parent)
+        self.withdraw()
         self.title("编辑素材" if initial else "添加素材")
-        self.geometry("390x410")
+        self.geometry("390x420")
         self.resizable(False, False)
-        self.transient(parent)
-        self.grab_set()
-        self.after(50, lambda: force_topmost(self.winfo_id()))
+        self.attributes("-topmost", True)
+        self.protocol("WM_DELETE_WINDOW", self.destroy)
 
         self.on_save = on_save
         self.initial = initial or {}
@@ -125,6 +125,11 @@ class CompactMaterialDialog(tk.Toplevel):
             foot, text="保存", bg="#1a73e8", fg="white", width=9, command=self.save
         ).pack(side="right")
         tk.Button(foot, text="取消", width=8, command=self.destroy).pack(side="right", padx=6)
+
+        self.update_idletasks()
+        self.deiconify()
+        self.lift()
+        self.focus_force()
 
     def _update_counter(self, _e=None):
         txt = self.desc_box.get("1.0", tk.END).rstrip("\r\n")
@@ -277,16 +282,21 @@ class DirectTopmostSenderApp:
         self.root.destroy()
 
     def _build_ui(self):
-        top = tk.Frame(self.root, padx=6, pady=6, bg="#f4f6f9")
+        top = tk.Frame(self.root, padx=4, pady=6, bg="#f4f6f9")
         top.pack(fill="x")
 
-        tk.Button(top, text="+新增", bg="#1a73e8", fg="white", command=self.open_add).pack(
-            side="left"
-        )
+        tk.Button(
+            top,
+            text="+新增",
+            bg="#1a73e8",
+            fg="white",
+            padx=6,
+            command=self.open_add,
+        ).pack(side="left")
 
         self.search_var = tk.StringVar()
         self.search_var.trace_add("write", lambda *_: self.render_list())
-        tk.Entry(top, textvariable=self.search_var, width=12).pack(side="left", padx=6)
+        tk.Entry(top, textvariable=self.search_var, width=8).pack(side="left", padx=4)
 
         self.auto_enter = tk.BooleanVar(value=bool(self.cfg.get("auto_enter", True)))
         tk.Checkbutton(
@@ -294,6 +304,7 @@ class DirectTopmostSenderApp:
             text="回车",
             variable=self.auto_enter,
             bg="#f4f6f9",
+            padx=1,
             command=self.save_settings,
         ).pack(side="right")
 
@@ -303,6 +314,7 @@ class DirectTopmostSenderApp:
             text="置顶",
             variable=self.topmost_var,
             bg="#f4f6f9",
+            padx=1,
             command=self._apply_topmost,
         ).pack(side="right")
 
@@ -454,109 +466,3 @@ class DirectTopmostSenderApp:
                 except Exception:
                     tk.Label(row, text="图损", fg="#c00", bg="#ffffff", width=6).pack(
                         side="left", padx=(0, 6)
-                    )
-
-            info = tk.Frame(row, bg="#ffffff")
-            info.pack(side="left", fill="both", expand=True)
-            tk.Label(
-                info,
-                text=it.get("name", ""),
-                font=("Microsoft YaHei", 9, "bold"),
-                bg="#ffffff",
-                anchor="w",
-            ).pack(fill="x")
-            desc = (it.get("text") or "").replace("\n", " ")
-            if len(desc) > 28:
-                desc = desc[:28] + "…"
-            tk.Label(
-                info,
-                text=desc or "（仅图）",
-                fg="#555",
-                font=("Microsoft YaHei", 8),
-                bg="#ffffff",
-                anchor="w",
-            ).pack(fill="x")
-
-            actions = tk.Frame(row, bg="#ffffff")
-            actions.pack(side="right")
-            tk.Button(
-                actions,
-                text="发送",
-                bg="#1a73e8",
-                fg="white",
-                width=5,
-                command=lambda item=it: self.send_direct(item),
-            ).pack(side="top")
-            sub = tk.Frame(actions, bg="#ffffff")
-            sub.pack(side="top", pady=(2, 0))
-            tk.Button(
-                sub, text="改", width=2, command=lambda item=it: self.open_edit(item)
-            ).pack(side="left")
-            tk.Button(
-                sub,
-                text="X",
-                width=2,
-                command=lambda iid=it["id"]: self.delete_item(iid),
-            ).pack(side="left", padx=(2, 0))
-
-    def send_direct(self, item):
-        if not self.sending_lock.acquire(blocking=False):
-            return
-        target_hwnd = self.last_target_hwnd
-        threading.Thread(
-            target=self._send_worker, args=(item, target_hwnd), daemon=True
-        ).start()
-
-    def _send_worker(self, item, target_hwnd):
-        try:
-            if target_hwnd and win32gui.IsWindow(target_hwnd):
-                try:
-                    win32gui.SetForegroundWindow(target_hwnd)
-                except Exception:
-                    pass
-                time.sleep(0.18)
-
-            img_path = item.get("image") or ""
-            text = item.get("text") or ""
-
-            if img_path and os.path.exists(img_path):
-                self.root.after(0, lambda: self.status_lbl.config(text="正在贴图..."))
-                copy_image_to_clipboard(img_path)
-                time.sleep(0.08)
-                pyautogui.hotkey("ctrl", "v")
-                time.sleep(0.35)
-
-            if text:
-                self.root.after(0, lambda: self.status_lbl.config(text="正在贴字..."))
-                pyperclip.copy(text)
-                time.sleep(0.08)
-                pyautogui.hotkey("ctrl", "v")
-                time.sleep(0.15)
-
-            if self.auto_enter.get():
-                pyautogui.press("enter")
-                self.root.after(
-                    0,
-                    lambda n=item.get("name", ""): self.status_lbl.config(
-                        text=f"已发送：{n}"
-                    ),
-                )
-            else:
-                self.root.after(
-                    0,
-                    lambda n=item.get("name", ""): self.status_lbl.config(
-                        text=f"已粘贴：{n}"
-                    ),
-                )
-        except Exception as e:
-            self.root.after(
-                0, lambda msg=str(e): self.status_lbl.config(text=f"失败：{msg}")
-            )
-        finally:
-            self.sending_lock.release()
-
-
-if __name__ == "__main__":
-    root = tk.Tk()
-    DirectTopmostSenderApp(root)
-    root.mainloop()
