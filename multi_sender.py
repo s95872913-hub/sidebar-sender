@@ -85,11 +85,11 @@ class DirectTopmostSenderApp:
         self.settings_file = os.path.join(self.base_dir, "settings.json")
 
         self.cfg = self.load_settings()
-        geom = str(self.cfg.get("geometry") or "340x680")
+        geom = str(self.cfg.get("geometry") or "360x760")
         try:
             self.root.geometry(geom)
         except Exception:
-            self.root.geometry("340x680")
+            self.root.geometry("360x760")
 
         self.root.attributes("-topmost", bool(self.cfg.get("topmost", True)))
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -126,7 +126,7 @@ class DirectTopmostSenderApp:
         default = {
             "topmost": True,
             "auto_enter": True,
-            "geometry": "340x680",
+            "geometry": "360x760",
             "groups": [],
         }
         if os.path.exists(self.settings_file):
@@ -267,8 +267,9 @@ class DirectTopmostSenderApp:
             command=self.add_group,
         ).pack(side="right")
 
+        # 内嵌编辑面板：按钮放顶部，永远不被挤出屏幕
         self.editor_panel = tk.Frame(
-            self.root, bg="#f8fafc", bd=1, relief="solid", padx=8, pady=8
+            self.root, bg="#f8fafc", bd=1, relief="solid", padx=8, pady=6
         )
 
         ed_title_row = tk.Frame(self.editor_panel, bg="#f8fafc")
@@ -281,6 +282,20 @@ class DirectTopmostSenderApp:
             font=("Microsoft YaHei", 9, "bold"),
         )
         self.editor_title_lbl.pack(side="left")
+        tk.Button(
+            ed_title_row,
+            text="确认添加",
+            bg="#1a73e8",
+            fg="white",
+            padx=8,
+            command=self._save_editor,
+        ).pack(side="right")
+        tk.Button(
+            ed_title_row,
+            text="取消",
+            padx=6,
+            command=self._close_editor,
+        ).pack(side="right", padx=4)
 
         r1 = tk.Frame(self.editor_panel, bg="#f8fafc", pady=2)
         r1.pack(fill="x")
@@ -324,11 +339,11 @@ class DirectTopmostSenderApp:
         self.ed_img_lbl.pack(side="left", padx=4, fill="x", expand=True)
 
         self.ed_preview_lbl = tk.Label(
-            self.editor_panel, text="无预览", bg="#eef2f6", height=4, relief="groove"
+            self.editor_panel, text="无预览", bg="#eef2f6", height=2, relief="groove"
         )
-        self.ed_preview_lbl.pack(fill="x", pady=3)
+        self.ed_preview_lbl.pack(fill="x", pady=2)
 
-        r3 = tk.Frame(self.editor_panel, bg="#f8fafc", pady=2)
+        r3 = tk.Frame(self.editor_panel, bg="#f8fafc", pady=1)
         r3.pack(fill="x")
         tk.Label(r3, text="描述", bg="#f8fafc", anchor="w").pack(side="left")
         self.ed_counter_lbl = tk.Label(
@@ -337,20 +352,25 @@ class DirectTopmostSenderApp:
         self.ed_counter_lbl.pack(side="right")
 
         self.ed_desc_box = tk.Text(
-            self.editor_panel, height=5, wrap=tk.WORD, font=("Microsoft YaHei", 9)
+            self.editor_panel, height=3, wrap=tk.WORD, font=("Microsoft YaHei", 9)
         )
         self.ed_desc_box.pack(fill="x")
         self.ed_desc_box.bind("<KeyRelease>", self._update_desc_counter)
 
-        foot = tk.Frame(self.editor_panel, bg="#f8fafc", pady=6)
-        foot.pack(fill="x")
-        tk.Button(
-            foot, text="保存", bg="#1a73e8", fg="white", width=8, command=self._save_editor
-        ).pack(side="right")
-        tk.Button(foot, text="取消", width=7, command=self._close_editor).pack(
-            side="right", padx=6
+        # 状态栏先 pack 在底部，保证永远可见
+        self.status_lbl = tk.Label(
+            self.root,
+            text="永久置顶已开：点「发送」直接切回网页并发送",
+            anchor="w",
+            padx=8,
+            pady=4,
+            bg="#eef2f6",
+            fg="#222",
+            font=("Microsoft YaHei", 8),
         )
+        self.status_lbl.pack(side="bottom", fill="x")
 
+        # 列表区域占剩余空间
         wrap = tk.Frame(self.root)
         wrap.pack(fill="both", expand=True, padx=6, pady=4)
         self.canvas = tk.Canvas(wrap, highlightthickness=0, bg="#ffffff")
@@ -374,18 +394,6 @@ class DirectTopmostSenderApp:
             "<MouseWheel>",
             lambda e: self.canvas.yview_scroll(int(-1 * (e.delta / 120)), "units"),
         )
-
-        self.status_lbl = tk.Label(
-            self.root,
-            text="永久置顶已开：点「发送」直接切回网页并发送",
-            anchor="w",
-            padx=8,
-            pady=4,
-            bg="#eef2f6",
-            fg="#222",
-            font=("Microsoft YaHei", 8),
-        )
-        self.status_lbl.pack(fill="x")
 
     def _apply_topmost(self):
         enabled = bool(self.topmost_var.get())
@@ -438,7 +446,15 @@ class DirectTopmostSenderApp:
             self.ed_desc_box.insert("1.0", item["text"])
         self._update_desc_counter()
 
-        self.editor_panel.pack(fill="x", padx=6, pady=4)
+        try:
+            cur_w = self.root.winfo_width()
+            cur_h = self.root.winfo_height()
+            if cur_h < 760:
+                self.root.geometry(f"{max(cur_w, 360)}x780")
+        except Exception:
+            pass
+
+        self.editor_panel.pack(before=self.status_lbl, fill="x", padx=6, pady=4)
         self.editor_panel.lift()
 
     def _close_editor(self):
@@ -473,7 +489,7 @@ class DirectTopmostSenderApp:
         if self.draft_image_path and os.path.exists(self.draft_image_path):
             try:
                 im = Image.open(self.draft_image_path)
-                im.thumbnail((150, 72))
+                im.thumbnail((150, 56))
                 self.preview_ref = ImageTk.PhotoImage(im)
                 self.ed_preview_lbl.config(image=self.preview_ref, text="", height=0)
                 self.ed_img_lbl.config(
@@ -483,7 +499,7 @@ class DirectTopmostSenderApp:
             except Exception:
                 pass
         self.preview_ref = None
-        self.ed_preview_lbl.config(image="", text="无预览", height=4)
+        self.ed_preview_lbl.config(image="", text="无预览", height=2)
         self.ed_img_lbl.config(text="未选图", fg="#777")
 
     def _update_desc_counter(self, _e=None):
